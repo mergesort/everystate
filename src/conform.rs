@@ -7,8 +7,8 @@
 //! the end. Observations may leave variables out (they are then unconstrained), and may name the action
 //! that happened.
 //!
-//! An observation is `{"action": "Handle", "params": [..], "state": {"var": value, ..}}`; every key is
-//! optional and other keys (timestamps, messages) are ignored. JSON values are matched against the
+//! An observation is `{"action": "Handle", "params": [..], "state": {"var": value, ..}}`. By default
+//! every key is optional. Other keys (timestamps, messages) are ignored. JSON values are matched against the
 //! candidate state's actual TLA+ value (see `matches`), never converted on a guess.
 //!
 //! The run is also held to what the configuration checks on states and steps: its INVARIANTs on the
@@ -548,7 +548,7 @@ fn names_list(mut names: Vec<String>) -> String {
 }
 
 /// Reads the observations of a trace. Entries without `action` and `state` are counted as ignored.
-pub fn read_observations(model: &Model, text: &str) -> Result<(Vec<Observation>, usize), TraceError> {
+pub fn read_observations(model: &Model, text: &str, require_params: bool) -> Result<(Vec<Observation>, usize), TraceError> {
     let entries = parse_trace_entries(text).map_err(|e| TraceError { message: format!("not valid JSON: {}", e.message), line: Some(e.line) })?;
     let mut out: Vec<Observation> = vec![];
     let mut ignored = 0;
@@ -624,6 +624,19 @@ pub fn read_observations(model: &Model, text: &str) -> Result<(Vec<Observation>,
                     }
                 }
             }
+            if require_params {
+                // Two LET operators can share a name. One complete list of arguments suffices.
+                let mut missing = None;
+                for x in named.iter().filter(|x| !x.part_vals().is_empty()) {
+                    missing = missing_param(params.as_ref(), x);
+                    if missing.is_none() {
+                        break;
+                    }
+                }
+                if let Some(name) = missing {
+                    return Err(bad(format!("action {} requires parameter \"{}\" in \"params\"", a, name)));
+                }
+            }
         } else if params.is_some() {
             return Err(bad("\"params\" needs an \"action\"".into()));
         }
@@ -632,10 +645,22 @@ pub fn read_observations(model: &Model, text: &str) -> Result<(Vec<Observation>,
     Ok((out, ignored))
 }
 
-fn params_match(p: &Json, a: &Action) -> bool {
+fn missing_param<'a>(p: Option<&Json>, a: &'a Action) -> Option<&'a str> {
+    let args = a.part_vals();
+    let (name, _) = match p {
+        Some(Json::Arr(items)) => args.get(items.len()),
+        Some(obj) => args.iter().find(|(name, _)| obj.get(name).is_none()),
+        None => args.first(),
+    }?;
+    Some(name)
+}
+
+fn params_match(p: &Json, a: &Action, require_params: bool) -> bool {
     match p {
         Json::Arr(items) => items.len() == a.part_vals().len() && items.iter().zip(a.part_vals().iter()).all(|(j, (_, v))| matches(j, v)),
-        Json::Obj(o) => o.iter().all(|(k, j)| a.part_vals().iter().any(|(n, v)| n == k && matches(j, v))),
+        Json::Obj(o) => {
+            (!require_params || missing_param(Some(p), a).is_none()) && o.iter().all(|(k, j)| a.part_vals().iter().any(|(n, v)| n == k && matches(j, v)))
+        }
         _ => false,
     }
 }
@@ -650,6 +675,8 @@ pub struct ConformOptions {
     pub hidden: u32,
     /// An observation without an action may also be matched by no step at all.
     pub stutter: bool,
+    /// Require all fixed parameters of each named action in the trace.
+    pub require_params: bool,
     /// Maximum number of spec states tracked for one observation.
     pub limit: usize,
     /// Report one full-state behaviour that matches the trace.
@@ -659,7 +686,7 @@ pub struct ConformOptions {
 }
 impl Default for ConformOptions {
     fn default() -> Self {
-        ConformOptions { hidden: 0, stutter: false, limit: 100_000, behavior: false, constraints: true }
+        ConformOptions { hidden: 0, stutter: false, require_params: false, limit: 100_000, behavior: false, constraints: true }
     }
 }
 
@@ -846,7 +873,7 @@ impl<'a> Engine<'a> {
     fn action_mask(&self, oi: usize) -> Option<Vec<bool>> {
         let o = &self.obs[oi];
         let name = o.action.as_ref()?;
-        Some(self.model.actions.iter().map(|a| a.part_name() == name && o.params.as_ref().map_or(true, |p| params_match(p, a))).collect())
+        Some(self.model.actions.iter().map(|a| a.part_name() == name && o.params.as_ref().map_or(true, |p| params_match(p, a, self.opts.require_params))).collect())
     }
     /// The name of a CONSTRAINT / ACTION_CONSTRAINT that excludes the state (or the step into it).
     fn constraint_violated(&self, s: Option<&StateRef>, t: &StateRef) -> R<Option<String>> {
@@ -1238,7 +1265,7 @@ impl<'a> Engine<'a> {
 
 /// Checks a trace against a model.
 pub fn check_trace(model: &Model, trace: &str, opts: &ConformOptions) -> Report {
-    let (obs, ignored) = match read_observations(model, trace) {
+    let (obs, ignored) = match read_observations(model, trace, opts.require_params) {
         Ok(x) => x,
         Err(e) => {
             let mut r = Report::new("trace-error", e.message);
@@ -1707,11 +1734,12 @@ pub const USAGE: &str = concat!(
     "  -config FILE     configuration file (default: SPEC.cfg), read as for model checking\n",
     "  -hidden N        up to N unlogged steps may happen before each observation (default 0)\n",
     "  -stutter         an observation without an \"action\" may also be a snapshot of an unchanged state\n",
+    "  -require-params  require all fixed arguments of each named action in \"params\"\n",
     "  -behavior        print one full-state behaviour of the spec that matches the trace\n",
     "  -limit N         stop when more than N spec states are consistent with the trace (default 100000)\n",
     "  -noconstraints   ignore CONSTRAINT and ACTION_CONSTRAINT bounds of the configuration\n",
     "  -json            print a single JSON result object\n\n",
-    "An observation is a JSON object; every key is optional and other keys are ignored:\n",
+    "An observation is a JSON object. By default every key is optional. Other keys are ignored:\n",
     "  {\"action\": \"Handle\", \"params\": [1], \"state\": {\"charges\": 1, \"queue\": [\"a\", \"b\"]}}\n",
     "  action   name of the spec action that happened (omit it: any action)\n",
     "  params   the action's arguments, as an array or as an object by parameter name\n",
@@ -1763,6 +1791,7 @@ pub fn run_cli(argv: &[String], host: HostRef, library_paths: &[String]) -> i32 
                 Err(m) => return usage_error(&m),
             },
             "-stutter" => opts.stutter = true,
+            "-require-params" => opts.require_params = true,
             "-behavior" | "-behaviour" => opts.behavior = true,
             "-noconstraints" => opts.constraints = false,
             "-json" => json = true,

@@ -155,6 +155,7 @@ Ambiguous on purpose: `[]` matches `<<>>` and `{}`; `{}` matches the empty funct
 | Option | |
 |---|---|
 | `-hidden N` | up to N steps the log does not show may happen before each observation (default 0: every step is logged) |
+| `-require-params` | require every fixed argument of a named action. Without it, `{"action":"Lease"}` can match any worker. With it, omitting `w` from `Lease(w)` is a trace error (21). For arguments that depend on the current state, log the affected variables instead. |
 | `-stutter` | an observation without `action` may be a snapshot of an unchanged state. Off by default: every line is a step, so a duplicated event is reported instead of absorbed. Use it for logs that sample state. |
 | `-behavior` | also print one full behaviour of the spec that matches, with the unlogged variables filled in |
 | `-json` | the result as one JSON object: `status`, `failed`, `lastMatched`, `nearest`, `enabled`, `hints`, `notes` |

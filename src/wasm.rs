@@ -265,15 +265,29 @@ fn run(root: &str, cfg_text: &str, deadlock: bool, sim: Option<crate::simulate::
     }
 }
 
+/// Options understood by `es_conform`, so a newer wrapper can refuse an unsupported flag.
+#[no_mangle]
+pub extern "C" fn es_conform_flags() -> u32 {
+    1 | 2 | 4 | 8
+}
+
 /// Trace conformance: is `trace` (JSON Lines or a JSON array of observations) a behaviour of `root`
 /// with the given config text? `hidden`: unlogged steps allowed before each observation. `limit`:
 /// maximum number of candidate states (0 = default). `flags`: 1 = stutter, 2 = report a matching
-/// behaviour, 4 = ignore CONSTRAINTs. Returns a pointer to the JSON result; its length is `es_result_len()`.
+/// behaviour, 4 = ignore CONSTRAINTs, 8 = require fixed action arguments.
+/// Returns a pointer to the JSON result; its length is `es_result_len()`.
 #[no_mangle]
 pub unsafe extern "C" fn es_conform(root: *mut u8, root_len: usize, cfg: *mut u8, cfg_len: usize, trace: *mut u8, trace_len: usize, hidden: u32, limit: u32, flags: u32) -> *const u8 {
     let (root, cfg_text, trace) = (take_str(root, root_len), take_str(cfg, cfg_len), take_str(trace, trace_len));
     crate::eval::set_stack_limit(56 << 20);
-    let mut opts = crate::conform::ConformOptions { hidden, stutter: flags & 1 != 0, behavior: flags & 2 != 0, constraints: flags & 4 == 0, ..Default::default() };
+    let mut opts = crate::conform::ConformOptions {
+        hidden,
+        stutter: flags & 1 != 0,
+        behavior: flags & 2 != 0,
+        constraints: flags & 4 == 0,
+        require_params: flags & 8 != 0,
+        ..Default::default()
+    };
     if limit > 0 {
         opts.limit = limit as usize;
     }

@@ -114,6 +114,8 @@ export interface ConformInput {
   hidden?: number;
   /** An observation without an action may also be a snapshot of an unchanged state (default false). */
   stutter?: boolean;
+  /** Require all fixed arguments of each named action in the trace (default false). */
+  requireParams?: boolean;
   /** Include one full-state behaviour of the spec that matches the trace. */
   behavior?: boolean;
   /** Apply the CONSTRAINT bounds of the configuration (default true). */

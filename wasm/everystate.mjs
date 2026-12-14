@@ -204,12 +204,15 @@ export function translatePlusCal(source, options = []) {
  * Trace conformance: is a recorded run of the real system a behaviour of the specification?
  * `trace` is JSON Lines text, the text of a JSON array, or an array of observation objects
  * `{ action?, params?, state? }`. Returns the same object as `everystate conform -json`.
- * @param {{root: string, modules: Record<string,string>, config: string, trace: string | object[], hidden?: number, stutter?: boolean, behavior?: boolean, constraints?: boolean, limit?: number, print?: (line: string) => void}} input
+ * @param {{root: string, modules: Record<string,string>, config: string, trace: string | object[], hidden?: number, stutter?: boolean, requireParams?: boolean, behavior?: boolean, constraints?: boolean, limit?: number, print?: (line: string) => void}} input
  */
 export function conform(input) {
   const { ex, put, result: read } = instantiate(input);
   const trace = typeof input.trace === 'string' ? input.trace : input.trace.map(o => JSON.stringify(o)).join('\n');
-  const flags = (input.stutter ? 1 : 0) | (input.behavior ? 2 : 0) | (input.constraints === false ? 4 : 0);
+  const flags = (input.stutter ? 1 : 0) | (input.behavior ? 2 : 0) | (input.constraints === false ? 4 : 0) | (input.requireParams ? 8 : 0);
+  // Older modules understand the first three flags and silently ignore the rest.
+  const supported = ex.es_conform_flags?.() ?? 7;
+  if (flags & ~supported) throw new Error('everystate: this everystate.wasm does not support the requested conform options. Rebuild it (sh wasm/build.sh).');
   let json;
   try {
     json = read(ex.es_conform(...put(input.root), ...put(input.config), ...put(trace), input.hidden ?? 0, input.limit ?? 0, flags));

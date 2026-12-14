@@ -3,7 +3,7 @@
 // is no native binary, bin/everystate.mjs; also used by bench.mjs): reads the spec, the modules next
 // to it and the config from disk, runs check() and prints one JSON line like `everystate -json`.
 // usage: node wasm/cli.mjs [-config FILE] [-deadlock] [-json] SPEC.tla
-//        node wasm/cli.mjs conform [-config FILE] [-hidden N] [-stutter] [-behavior] [-limit N] [-noconstraints] [-json] -trace TRACE SPEC.tla
+//        node wasm/cli.mjs conform [-config FILE] [-hidden N] [-stutter] [-require-params] [-behavior] [-limit N] [-noconstraints] [-json] -trace TRACE SPEC.tla
 // Any other option of the native binary is refused (exit status 1, as an option the native binary does
 // not know): a check that went on without `-simulate` would answer another question.
 import fs from 'node:fs';
@@ -25,12 +25,13 @@ for (let i = 0; i < argv.length; i++) {
   else if (conformMode && argv[i] === '-trace') trace = argv[++i];
   else if (conformMode && (argv[i] === '-hidden' || argv[i] === '-limit')) opts[argv[i].slice(1)] = Number(argv[++i]);
   else if (conformMode && argv[i] === '-stutter') opts.stutter = true;
+  else if (conformMode && argv[i] === '-require-params') opts.requireParams = true;
   else if (conformMode && (argv[i] === '-behavior' || argv[i] === '-behaviour')) opts.behavior = true;
   else if (conformMode && argv[i] === '-noconstraints') opts.constraints = false;
   else if (argv[i] === '-json') continue; // the only output there is
   else if (!argv[i].startsWith('-')) { if (spec && conformMode) trace ??= argv[i]; else spec = argv[i]; }
   else {
-    console.error(`everystate: the WebAssembly build does not have the option ${argv[i]}; it has ${conformMode ? '-config FILE, -trace FILE, -hidden N, -limit N, -stutter, -behavior, -noconstraints' : '-config FILE, -deadlock'} and -json. The native binary has the others.`);
+    console.error(`everystate: the WebAssembly build does not have the option ${argv[i]}; it has ${conformMode ? '-config FILE, -trace FILE, -hidden N, -limit N, -stutter, -require-params, -behavior, -noconstraints' : '-config FILE, -deadlock'} and -json. The native binary has the others.`);
     process.exit(1);
   }
 }

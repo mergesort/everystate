@@ -408,6 +408,79 @@ test('action parameters are matched against the values the action was taken with
   assert.equal(procs([{ action: 'Start', params: { q: 'p1' } }]).status, 'trace-error');
 });
 
+test('requireParams checks every fixed argument, even on the first occurrence of an action', () => {
+  const Moves = `---- MODULE Moves ----
+VARIABLE x
+Init == x = 0
+Move(src, dst) == x = src /\\ x' = dst
+Stay == UNCHANGED x
+Copy(v) == x' = v
+Next == (\\E i, j \\in {0, 1} : Move(i, j)) \\/ Stay \\/ Copy(x)
+====`;
+  const run = (trace: object[], requireParams = true) =>
+    conform({ root: 'Moves', modules: { Moves }, config: 'INIT Init\nNEXT Next', trace, requireParams });
+  const move = { action: 'Move', state: { x: 1 } };
+  for (const params of [undefined, null, [], [0], {}, { src: 0 }, { dst: 1 }]) {
+    const r = run([{ state: {} }, { ...move, params }]);
+    assert.deepEqual([r.status, r.exit, r.line], ['trace-error', 21, 2]);
+    assert.match(r.message!, /Move.*params/);
+  }
+  assert.equal(run([move], false).status, 'conforms');
+  assert.equal(run([{ ...move, params: { src: 0 } }], false).status, 'conforms');
+  assert.equal(run([{ ...move, params: [0, 1] }, { action: 'Stay' }, { action: 'Copy' }]).status, 'conforms');
+  assert.equal(run([{ ...move, params: { dst: 1, src: 0 } }]).status, 'conforms');
+  assert.equal(run([{ ...move, params: [0, 0] }]).status, 'mismatch');
+  assert.equal(run([{ state: {} }, { state: { x: 1 } }]).status, 'conforms');
+});
+
+test('actions with the same name can have different parameters', () => {
+  const Local = `---- MODULE Local ----
+VARIABLE x
+Init == x = 0
+A == LET Put(a) == x' = a IN Put(1)
+B == LET Put(a, b) == x = a /\\ x' = b IN Put(0, 2)
+Next == A \\/ B
+====`;
+  const run = (params: object, x: number) => conform({
+    root: 'Local', modules: { Local }, config: 'INIT Init\nNEXT Next', requireParams: true,
+    trace: [{ action: 'Put', params, state: { x } }],
+  });
+  assert.equal(run([1], 1).status, 'conforms');
+  assert.equal(run({ a: 0, b: 2 }, 2).status, 'conforms');
+  assert.equal(run({ a: 0 }, 2).status, 'mismatch');
+});
+
+test('a WebAssembly module predating requireParams cannot silently ignore it', t => {
+  const Instance = WebAssembly.Instance;
+  t.mock.method(WebAssembly, 'Instance', function (module: WebAssembly.Module, imports: WebAssembly.Imports) {
+    const { exports } = new Instance(module, imports);
+    return { exports: { ...exports, es_conform_flags: undefined } };
+  });
+  const input = { root: 'Procs', modules: { Procs: PROCS }, config: 'INIT Init\nNEXT Next\nCONSTANT Procs = {p1, p2}', trace: [{ action: 'Start' }] };
+  assert.equal(conform(input).status, 'conforms');
+  assert.throws(() => conform({ ...input, requireParams: true }), /wasm.*Rebuild/);
+});
+
+test('conform -require-params reports a missing argument on the same line in both CLIs', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conform-'));
+  try {
+    const trace = path.join(dir, 'run.jsonl');
+    fs.writeFileSync(trace, '{"state":{}}\n\n{"action":"RMPrepare"}\n');
+    const args = ['conform', '-json', '-trace', trace, 'conform/TwoPhase.tla'];
+    assert.equal(cli(args).code, 0);
+    args.push('-require-params');
+    const native = cli(args);
+    const wasm = spawnSync(process.execPath, ['../wasm/cli.mjs', ...args], { cwd: here, encoding: 'utf8' });
+    assert.deepEqual([native.code, wasm.status], [21, 21]);
+    const r = JSON.parse(native.out);
+    assert.deepEqual([r.status, r.line], ['trace-error', 3]);
+    assert.match(r.message, /RMPrepare.*rm/);
+    assert.deepEqual(JSON.parse(wasm.stdout), r);
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
 // ---- the trace itself ----
 
 test('trace formats: JSON Lines, a JSON array, objects; other keys and entries are ignored', () => {

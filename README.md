@@ -312,6 +312,11 @@ unlogged steps, `-stutter` snapshots, `-behavior` prints a full matching behavio
 structured output. From JavaScript: `conform({ root, modules, config, trace })`. Details are in
 the [skill](skills/formal-verification/SKILL.md).
 
+If you log `{"action": "Lease"}` for `Lease(w)`, any worker can match. To catch a missing worker
+ID, pass `-require-params` (`requireParams: true` in JavaScript) and log `"params": ["w1"]` or
+`"params": {"w": "w1"}`. A missing argument is a trace error (21). The flag only requires
+arguments whose values the checker can determine before replay.
+
 A run the spec allows is also held to what the configuration checks on states and steps: its
 `INVARIANT`s on every state matched to a line (exit status 12), and of its `PROPERTY` entries the
 action properties `[][A]_v` on every step, unlogged ones included, and the predicates on the
